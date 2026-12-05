@@ -1,0 +1,10 @@
+name = water_racer
+description = 
+version = 0.1.0
+category = game
+tags = 
+engine = /home/mich/workspace/edax_based_engine/build/engine/debug
+args = 
+thumbnail = 
+plugins = importer, engine_factory, editor, forward_plus, world, physics
+world = 
