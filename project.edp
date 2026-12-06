@@ -7,4 +7,5 @@ engine = /home/mich/workspace/edax_based_engine/build/engine/debug
 args = 
 thumbnail = 
 plugins = importer, engine_factory, editor, forward_plus, world, physics
-world = 
+world = world/dev.world
+editor_world = world/dev.world

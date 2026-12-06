@@ -1,0 +1,206 @@
+
+import std;
+import engine::script::script;
+import engine::physics::body;
+import engine::render::scene;
+import engine::render::water;
+
+
+
+namespace game {
+
+    // CONSTANTS =======================================================================================================
+
+    private compile_time f32 gravity = 9.81;
+
+    // TYPES ===========================================================================================================
+
+    // The script's values the hook works with
+    private struct float_settings {
+
+        f32                                         radius = 0.5;
+        f32                                         damping = 0.5;
+        f32                                         drag = 0.6;
+        f32                                         upright = 4.0;
+        f32                                         lean = 0.7;
+        f32                                         water_density = 1025.0;
+        bool                                        debug = false;
+
+        bool operator==(game::float_settings& other) = default;
+    }
+
+    // INTERNAL FUNCTION IMPLEMENTATION ================================================================================
+
+    // The share of a ball's volume under a flat surface `depth` meters over its middle (negative: under it), from 0 to 1.
+    // The cap's volume over the ball's: with t the wet share of the diameter, t² (3 - 2t)
+    private f32 submerged_share(f32 depth, f32 radius) {
+
+        f32 t = ((depth + radius) / (2.0 * radius)).clamp(0.0, 1.0);
+        return t * t * (3.0 - 2.0 * t);
+    }
+
+    // CLASS IMPLEMENTATION ============================================================================================
+
+    // The buoy's push from the water, run by the physics before every step
+    private class float_hook : GLT::physics::step_hook {
+    public:
+
+        void before_step(mut std::ecs::world& world, mut GLT::physics::simulation& simulation, f32 seconds) mut override {
+
+            if (!world.has_resource<GLT::render::water_volumes>()) {
+                had_surface = false;
+                return;
+            }
+            GLT::physics::body_state state = match (simulation.state_of(body)) {
+                std::some(s) => s,
+                std::none => return,
+            };
+            if (state.mass <= 0.0) { return; }
+            since += seconds;
+            GLT::render::water_volumes& waters = world.resource<GLT::render::water_volumes>();
+            usize which = match (GLT::render::water_near(waters, state.position.x, state.position.z)) {
+                std::some(i) => i,
+                std::none => return,
+            };
+            GLT::render::water_volume& water = waters.volumes[which];
+
+            // the water over the ball's middle: one look
+            GLT::render::water_point here = GLT::render::water_at(water, state.position.x, state.position.z);
+            f64 surface = water.center.y + here.height;
+            f32 depth = cast::round<f32>(surface - state.position.y);
+            f32 r = set.radius;
+
+            // how fast the water rises, so the damping holds the buoy to the water and not to the world. The water moves
+            // once a pass and a pass can have several steps (or none): the rise is measured over the time since it last
+            // moved (the first wave's phase changed), and kept until it moves again
+            f32 phase = if (water.waves.is_empty()) { 0.0 } else { water.waves[0].w };
+            if (!had_surface) {
+                last_surface = surface;
+                rising = 0.0;
+                last_phase = phase;
+                since = 0.0;
+            } else if (phase != last_phase && since > 0.0) {
+                rising = (cast::round<f32>(surface - last_surface) / since).clamp(-4.0, 4.0);
+                last_surface = surface;
+                last_phase = phase;
+                since = 0.0;
+            }
+            had_surface = true;
+
+            f32 share = game::submerged_share(depth, r);
+            mut std::math::vec3 lift = default;
+            mut std::math::vec3 hold = default;
+            mut std::math::vec3 slow = default;
+            mut std::math::vec3 turn = default;
+            if (share > 0.0) {
+                // lift: the weight of the water pushed away, through the ball's middle (no turning)
+                f32 ball = 4.0 / 3.0 * std::math::pi * r * r * r;
+                lift = std::math::vec3::make(0.0, set.water_density * game::gravity * ball * share, 0.0);
+
+                // damping against moving up and down through the water: a spring-damper's critical damping times
+                // `damping`, the water's spring at the ball's widest; weaker while it barely touches the water
+                f32 wet = (share * 4.0).min(1.0);
+                f32 stiffness = set.water_density * game::gravity * std::math::pi * r * r;
+                f32 settle = 2.0 * set.damping * std::math::sqrt(stiffness * state.mass);
+                hold = std::math::vec3::make(0.0, -settle * (state.linear.y - rising) * wet, 0.0);
+
+                // drag against sliding: the wet share of the ball's cross section
+                std::math::vec3 sideways = std::math::vec3::make(state.linear.x, 0.0, state.linear.z);
+                f32 face = std::math::pi * r * r * share;
+                slow = sideways * (-0.5 * set.water_density * set.drag * face * std::math::length(sideways));
+
+                simulation.add_force(body, lift + hold + slow);
+
+                // righting: the ball's up turned towards the water's normal (partly), its rolling slowed; a solid ball's
+                // inertia, so `upright` is how fast it turns back whatever its size and mass
+                if (set.upright > 0.0) {
+                    std::math::vec3 up = state.rotation * std::math::vec3::make(0.0, 1.0, 0.0);
+                    std::math::vec3 wanted = std::math::normalize(std::math::lerp(std::math::vec3::make(0.0, 1.0, 0.0), here.normal, set.lean));
+                    f32 inertia = 0.4 * state.mass * r * r;
+                    f32 w0 = set.upright;
+                    std::math::vec3 rolling = state.angular - up * std::math::dot(state.angular, up);
+                    turn = (std::math::cross(up, wanted) * (w0 * w0) - rolling * (2.0 * set.damping * w0)) * (inertia * wet);
+                    simulation.add_torque(body, turn);
+                }
+            }
+
+            if (set.debug) {
+                // 1 m per the buoy's weight (forces) or per its weight times its radius (the torque)
+                f32 weight = state.mass * game::gravity;
+                std::math::vec3 at = std::math::vec3::make(cast::round<f32>(state.position.x), cast::round<f32>(state.position.y),
+                    cast::round<f32>(state.position.z));
+                std::math::vec3 on_water = std::math::vec3::make(at.x, cast::round<f32>(surface), at.z);
+                mut GLT::render::debug_batch lines = GLT::render::debug_batch{ .on_top = true };
+                GLT::render::debug_line(mut lines, at, at + lift / weight, std::math::vec4::make(0.2, 0.5, 1.0, 1.0));
+                GLT::render::debug_line(mut lines, at, at + hold / weight, std::math::vec4::make(1.0, 0.85, 0.1, 1.0));
+                GLT::render::debug_line(mut lines, at, at + slow / weight, std::math::vec4::make(1.0, 0.2, 0.15, 1.0));
+                GLT::render::debug_line(mut lines, on_water, on_water + here.normal, std::math::vec4::make(0.2, 0.95, 0.95, 1.0));
+                GLT::render::debug_line(mut lines, at, at + turn / (weight * r), std::math::vec4::make(0.95, 0.3, 0.95, 1.0));
+                mut std::darray<GLT::render::debug_batch> batches = default;
+                batches.push(move lines);
+                GLT::render::set_debug_layer(mut world, name.as_str(), move batches);
+            }
+        }
+
+        std::ecs::entity                            body = std::ecs::entity::null();
+        game::float_settings                        set = default;
+        std::string                                 name = default;         // the debug layer's
+        f64                                         last_surface = 0.0;     // the water's height over the middle when it last moved
+        f32                                         rising = 0.0;           // how fast it rose then (m/s)
+        f32                                         last_phase = -1.0;      // the first wave's phase when the water last moved
+        f32                                         since = 0.0;            // seconds since the water last moved
+        bool                                        had_surface = false;    // the values above are from an earlier step
+    }
+
+
+    class buoy {
+    public:
+
+        void on_start(mut GLT::script::context& ctx) mut override {
+
+            hook_name = std::format(f"buoy {ctx.self}");
+            hooked = settings();
+            GLT::physics::add_step_hook(mut ctx.world, hook_name.as_str(), std::unique_ptr<game::float_hook>::make(game::float_hook{
+                .body = ctx.self,
+                .set = hooked,
+                .name = hook_name.clone(),
+            }));
+            if (!hooked.debug) { GLT::render::set_debug_layer(mut ctx.world, hook_name.as_str(), std::darray<GLT::render::debug_batch>{}); }
+        }
+
+
+        void on_update(mut GLT::script::context& ctx, f32 seconds) mut override {
+
+            // changed in the Inspector while it runs: the hook again with the new values
+            if (hooked != settings()) { on_start(mut ctx); }
+        }
+
+
+        void on_stop(mut GLT::script::context& ctx) mut override {
+
+            if (hook_name.is_empty()) { return; }
+            _ = GLT::physics::remove_step_hook(mut ctx.world, hook_name.as_str());
+            GLT::render::set_debug_layer(mut ctx.world, hook_name.as_str(), std::darray<GLT::render::debug_batch>{});
+        }
+
+    private:
+
+        // The editable values as the hook takes them (kept in range)
+        game::float_settings settings() {
+
+            return game::float_settings{
+                .radius = radius.max(0.05),
+                .damping = damping.max(0.0),
+                .drag = drag.max(0.0),
+                .upright = upright.max(0.0),
+                .lean = lean.clamp(0.0, 1.0),
+                .water_density = water_density.max(1.0),
+                .debug = debug,
+            };
+        }
+
+        std::string                                 hook_name = default;    // its physics step hook and debug layer: "buoy entity(...)"
+        game::float_settings                        hooked = default;       // the values the hook has
+    }
+
+}

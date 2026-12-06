@@ -1,0 +1,347 @@
+// The water plugin's surface (water:surface). The plugin draws it on every entity with a water::ocean, on a mesh of
+// rings around the camera (src/clipmap.edh): each vertex knows its ring and cell, so vertex() places the rings at the
+// camera, leaves out the cells a finer ring covers and those outside the square, blends the outer edge of each ring
+// into the next one, and moves the vertex with the waves. surface() works the normal out per pixel from the same waves
+// and smaller ripples, so the surface stays detailed where the mesh is coarse.
+//
+// From above it reflects the sky and the sun and lets the crests glow where the sun is behind them; from below it is
+// a window to the sky inside Snell's cone and a mirror of the water outside it. What is behind it (the sea floor, deep
+// water, the sky from below) the renderer draws and colours by the water it is seen through
+// (GLT::render::water_volumes, which the plugin fills).
+//
+// A wave is a vec4: its wave numbers on x and z (whole numbers: x * 2pi / WORLD_TILE radians per meter, so every wave
+// repeats across a tile of the world), its height (m) and its phase now (radians, from the plugin's clock). The same
+// waves move the plugin's bodies (water::sample), so what floats sits on what is drawn.
+
+material {
+    blend = translucent;
+    shading = lit;
+    two_sided = true;
+    depth_write = true;     // only the nearest layer: a near crest hides the water behind it
+}
+
+parameters {
+    color   water_color = (0.0, 0.055, 0.10, 1)         { group = "Look"; description = "Deep water's colour (what the water itself looks like)"; }
+    color   glow_color = (0.0, 0.30, 0.24, 1)           { group = "Look"; description = "Light through thin water: crests with the sun behind them"; }
+    color   sky_horizon = (0.36, 0.52, 0.78, 1)         { group = "Look"; description = "What the water reflects towards the horizon"; }
+    color   sky_zenith = (0.16, 0.34, 0.72, 1)          { group = "Look"; description = "What the water reflects overhead"; }
+    vec4    look = (0.35, 0.08, 0.6, 0)                 { group = "Look"; description = "Glow, roughness, foam"; }
+    vec4    absorption = (0.40, 0.075, 0.055, 0)        { group = "Look"; description = "Light taken per meter (rgb)"; }
+    vec4    sun = (0.3, 0.6, 0.7, 4)                    { group = "Light (set by the plugin)"; description = "Towards the sun (xyz), its intensity"; }
+    color   sun_color = (1, 0.95, 0.85, 1)              { group = "Light (set by the plugin)"; }
+    vec4    area = (0, 0, 1024, 0)                      { group = "Placement (set by the plugin)"; description = "The square's center (x, z) in its tile, half its side, the water level in its tile"; }
+    vec4    area_tile = (0, 0, 0, 0)                    { group = "Placement (set by the plugin)"; description = "The tiles of the center (x, z) and of the level"; }
+    vec4    shape = (64, 1, 0, 0.45)                    { group = "Placement (set by the plugin)"; description = "Cells across a ring, the waves' heights added up, how far crests lean, foam starts"; }
+    vec4    foam_shape = (0.87, 0.5, 4, 0.85)           { group = "Placement (set by the plugin)"; description = "The wind's direction (x, z), the foam's size (m), the choppiness"; }
+    vec4    wave_0 = (0, 0, 0, 0)                { group = "Waves (set by the plugin)"; }
+    vec4    wave_1 = (0, 0, 0, 0)                { group = "Waves (set by the plugin)"; }
+    vec4    wave_2 = (0, 0, 0, 0)                { group = "Waves (set by the plugin)"; }
+    vec4    wave_3 = (0, 0, 0, 0)                { group = "Waves (set by the plugin)"; }
+    vec4    wave_4 = (0, 0, 0, 0)                { group = "Waves (set by the plugin)"; }
+    vec4    wave_5 = (0, 0, 0, 0)                { group = "Waves (set by the plugin)"; }
+    vec4    wave_6 = (0, 0, 0, 0)                { group = "Waves (set by the plugin)"; }
+    vec4    wave_7 = (0, 0, 0, 0)                { group = "Waves (set by the plugin)"; }
+    vec4    wave_8 = (0, 0, 0, 0)                { group = "Waves (set by the plugin)"; }
+    vec4    wave_9 = (0, 0, 0, 0)                { group = "Waves (set by the plugin)"; }
+    vec4    wave_10 = (0, 0, 0, 0)                { group = "Waves (set by the plugin)"; }
+    vec4    wave_11 = (0, 0, 0, 0)                { group = "Waves (set by the plugin)"; }
+    vec4    wave_12 = (0, 0, 0, 0)                { group = "Waves (set by the plugin)"; }
+    vec4    wave_13 = (0, 0, 0, 0)                { group = "Waves (set by the plugin)"; }
+    vec4    wave_14 = (0, 0, 0, 0)                { group = "Waves (set by the plugin)"; }
+    vec4    wave_15 = (0, 0, 0, 0)                { group = "Waves (set by the plugin)"; }
+    vec4    ripple_0 = (0, 0, 0, 0)              { group = "Waves (set by the plugin)"; }
+    vec4    ripple_1 = (0, 0, 0, 0)              { group = "Waves (set by the plugin)"; }
+    vec4    ripple_2 = (0, 0, 0, 0)              { group = "Waves (set by the plugin)"; }
+    vec4    ripple_3 = (0, 0, 0, 0)              { group = "Waves (set by the plugin)"; }
+    vec4    ripple_4 = (0, 0, 0, 0)              { group = "Waves (set by the plugin)"; }
+    vec4    ripple_5 = (0, 0, 0, 0)              { group = "Waves (set by the plugin)"; }
+    vec4    ripple_6 = (0, 0, 0, 0)              { group = "Waves (set by the plugin)"; }
+    vec4    ripple_7 = (0, 0, 0, 0)              { group = "Waves (set by the plugin)"; }
+    vec4    ripple_8 = (0, 0, 0, 0)              { group = "Waves (set by the plugin)"; }
+    vec4    ripple_9 = (0, 0, 0, 0)              { group = "Waves (set by the plugin)"; }
+    vec4    ripple_10 = (0, 0, 0, 0)              { group = "Waves (set by the plugin)"; }
+    vec4    ripple_11 = (0, 0, 0, 0)              { group = "Waves (set by the plugin)"; }
+    vec4    ripple_12 = (0, 0, 0, 0)              { group = "Waves (set by the plugin)"; }
+    vec4    ripple_13 = (0, 0, 0, 0)              { group = "Waves (set by the plugin)"; }
+    vec4    ripple_14 = (0, 0, 0, 0)              { group = "Waves (set by the plugin)"; }
+    vec4    ripple_15 = (0, 0, 0, 0)              { group = "Waves (set by the plugin)"; }
+}
+
+const int WAVES = 16;
+const int RIPPLES = 16;
+const float TAU = 6.28318530718;
+const float WAVE_UNIT = TAU / WORLD_TILE;           // a wave number of 1: one wave across a tile
+
+void load_waves(out vec4 w[WAVES]) {
+    w = vec4[WAVES](
+        params.wave_0, params.wave_1, params.wave_2, params.wave_3,
+        params.wave_4, params.wave_5, params.wave_6, params.wave_7,
+        params.wave_8, params.wave_9, params.wave_10, params.wave_11,
+        params.wave_12, params.wave_13, params.wave_14, params.wave_15);
+}
+
+void load_ripples(out vec4 w[RIPPLES]) {
+    w = vec4[RIPPLES](
+        params.ripple_0, params.ripple_1, params.ripple_2, params.ripple_3,
+        params.ripple_4, params.ripple_5, params.ripple_6, params.ripple_7,
+        params.ripple_8, params.ripple_9, params.ripple_10, params.ripple_11,
+        params.ripple_12, params.ripple_13, params.ripple_14, params.ripple_15);
+}
+
+// The phase wave numbers `n` have at the camera's place in its tile, exactly: the whole meters in integers (mod a tile),
+// the rest in floats
+float camera_phase(vec2 n, vec3 camera) {
+    ivec2 whole = ivec2(floor(camera.xz));
+    ivec2 ni = ivec2(n);
+    int cycles = (ni.x * whole.x + ni.y * whole.y) & 4095;
+    return (float(cycles) + dot(n, camera.xz - vec2(whole))) * WAVE_UNIT;
+}
+
+// The waves at `at` (camera relative, before they move it): how far they move it, how much they squeeze it together
+// (the crests, 1 = folding over), and its normal. Waves under `smallest` meters long are left out, fading in from
+// twice that
+vec3 swell(vec2 at, vec3 camera, float smallest, out float squeeze, out vec3 normal) {
+    vec4 w[WAVES];
+    load_waves(w);
+    float chop = params.shape.z;
+    vec3 moved = vec3(0.0);
+    vec3 along_x = vec3(1.0, 0.0, 0.0);
+    vec3 along_z = vec3(0.0, 0.0, 1.0);
+    squeeze = 0.0;
+    for (int i = 0; i < WAVES; i++) {
+        if (w[i].z <= 0.0) {
+            continue;
+        }
+        vec2 k = w[i].xy * WAVE_UNIT;
+        float kl = length(k);
+        float fade = smoothstep(smallest, smallest * 2.0, TAU / kl);
+        if (fade <= 0.0) {
+            continue;
+        }
+        vec2 d = k / kl;
+        float a = w[i].z * fade;
+        float phase = camera_phase(w[i].xy, camera) + dot(k, at) - w[i].w;
+        float c = cos(phase);
+        float s = sin(phase);
+        float q = chop * a;
+        moved += vec3(-d.x * q * s, a * c, -d.y * q * s);
+        squeeze += q * kl * c;
+        along_x += vec3(-q * kl * d.x * d.x * c, -a * kl * d.x * s, -q * kl * d.x * d.y * c);
+        along_z += vec3(-q * kl * d.x * d.y * c, -a * kl * d.y * s, -q * kl * d.y * d.y * c);
+    }
+    normal = normalize(cross(along_z, along_x));
+    return moved;
+}
+
+void vertex(inout vertex_data v) {
+    vec3 camera = v.camera_world;
+    float cell = v.color.x;
+    float reach = v.color.y;                        // half the ring's side
+    float hole = v.color.z;                         // half the finer ring's side (0: the finest ring)
+    int corner = int(v.color.w + 0.5);              // which corner of its cell: bit 0 +x, bit 1 +z
+    vec2 local = v.uv;                              // from the ring's center
+
+    // the ring sits on its own grid around the camera; the finer ring on the grid of half its cells
+    vec2 center = floor(camera.xz / (2.0 * cell)) * (2.0 * cell) - camera.xz;
+    vec2 side = vec2((corner & 1) != 0 ? 0.5 : -0.5, (corner & 2) != 0 ? 0.5 : -0.5);
+    vec2 middle = center + local - side * cell;
+    vec2 square = (params.area.xy - camera.xz) + (params.area_tile.xy - v.camera_tile.xz) * WORLD_TILE;
+    float half_side = params.area.z;
+    float level = (params.area.w - camera.y) + (params.area_tile.z - v.camera_tile.y) * WORLD_TILE;
+
+    // a cell outside the square, or under the finer ring, collapses (its four corners meet)
+    bool gone = any(greaterThanEqual(abs(middle - square) - 0.5 * cell, vec2(half_side)));
+    if (hole > 0.0) {
+        vec2 finer = floor(camera.xz / cell) * cell - camera.xz;
+        gone = gone || all(lessThan(abs(middle - finer), vec2(hole)));
+    }
+    v.world_normal = vec3(0.0, 1.0, 0.0);
+    v.world_tangent = vec4(1.0, 0.0, 0.0, 1.0);
+    if (gone) {
+        v.world_position = vec3(middle.x, level, middle.y);
+        v.uv = middle;
+        v.color = vec4(0.0);
+        return;
+    }
+
+    // towards the ring's edge every other vertex slides onto its neighbour, so the edge is the next ring's grid
+    float edge = max(abs(local.x), abs(local.y)) / reach;
+    float morph = clamp((edge - 0.7) / 0.25, 0.0, 1.0);
+    vec2 odd = fract(round(local / cell) * 0.5) * 2.0;
+    vec2 at = center + local - odd * cell * morph;
+    at = clamp(at, square - half_side, square + half_side);
+
+    // waves shorter than about four cells of the ring this far out are left to the normals
+    float smallest = length(at) * 16.0 / max(params.shape.x, 4.0);
+    float squeeze;
+    vec3 normal;
+    vec3 moved = swell(at, camera, smallest, squeeze, normal);
+    v.world_position = vec3(at.x + moved.x, level + moved.y, at.y + moved.z);
+    v.uv = at;
+    v.color = vec4(squeeze, moved.y / max(params.shape.y, 1e-3), 0.0, 1.0);
+}
+
+// A hash of a lattice point (repeating every 4096 cells), 0 to 1 on x and y
+vec2 lattice_hash(vec2 cell) {
+    uvec2 c = uvec2(ivec2(mod(cell, 4096.0)));
+    uint h = c.x * 1597334677u ^ c.y * 3812015801u;
+    h = (h ^ (h >> 16)) * 2246822519u;
+    h = h ^ (h >> 13);
+    return vec2(float(h & 0xffffu), float(h >> 16)) / 65535.0;
+}
+
+// Smooth value noise, 0 to 1 (repeating every 4096 cells)
+float value_noise(vec2 p) {
+    vec2 i0 = floor(p);
+    vec2 f0 = fract(p);
+    vec2 u = f0 * f0 * (3.0 - 2.0 * f0);
+    return mix(mix(lattice_hash(i0).x, lattice_hash(i0 + vec2(1.0, 0.0)).x, u.x),
+        mix(lattice_hash(i0 + vec2(0.0, 1.0)).x, lattice_hash(i0 + vec2(1.0, 1.0)).x, u.x), u.y);
+}
+
+// Foam's pattern at a world position, 0 to 1: patches made of streaks along the wind, holes and lace inside them.
+// Detail smaller than a few pixels (`pixel` meters) is left out, so far foam is its average and doesn't flicker
+float foam_pattern(vec2 p, float time, float pixel) {
+    vec2 wind = normalize(params.foam_shape.xy + vec2(1e-4, 0.0));
+    float size = max(params.foam_shape.z, 0.5);
+    // in the wind's frame, stretched along it, drifting downwind
+    vec2 q = vec2(dot(p, wind), dot(p, vec2(-wind.y, wind.x))) / size;
+    q.x = q.x * 0.45 - time * 0.04;
+    float sum = 0.0;
+    float weight = 0.0;
+    float amplitude = 1.0;
+    float scale = 1.0;
+    for (int o = 0; o < 5; o++) {
+        // an octave smaller than about three pixels fades out to its mean
+        float feature = size / scale;
+        float keep = smoothstep(pixel * 3.0, pixel * 8.0, feature);
+        float n = value_noise(q * scale + vec2(float(o) * 17.3, float(o) * 5.1));
+        sum += mix(0.5, n, keep) * amplitude;
+        weight += amplitude;
+        amplitude *= 0.55;
+        scale *= 2.3;
+    }
+    return sum / weight;
+}
+
+// Foam's holes and lace, 0 to 1: a fine cellular pattern that breaks a patch up; 1 where it is too small to see
+float foam_lace(vec2 p, float time, float pixel) {
+    float size = max(params.foam_shape.z, 0.5) * 0.12;
+    float keep = smoothstep(pixel * 2.0, pixel * 6.0, size);
+    vec2 q = p / size + vec2(time * 0.15, 0.0);
+    float a = value_noise(q);
+    float b = value_noise(q * 2.7 + vec2(13.1, 7.7));
+    float lace = smoothstep(0.36, 0.56, a * 0.65 + b * 0.35);
+    return mix(1.0, 0.15 + 0.85 * lace, keep);
+}
+
+// The sky the water reflects along `d`
+vec3 reflected_sky(vec3 d) {
+    return mix(params.sky_horizon.rgb, params.sky_zenith.rgb, sqrt(clamp(d.y, 0.0, 1.0)));
+}
+
+void surface(surface_input i, inout surface_output o) {
+    vec3 camera = i.camera_world;
+    vec2 at = i.uv;                                 // where the waves moved this point from, camera relative
+    // about how many meters a pixel covers here (a 60 degree view 720 pixels high, stretched where the view grazes the
+    // water); surface() is compiled into the vertex stage too, so no derivatives
+    float pixel = max(length(i.world_position) * 0.0016 / max(abs(i.view_direction.y), 0.2), 1e-4);
+
+    // the swell's normal, and the ripples' slopes on top; what is too small to see here roughens the surface instead
+    float squeeze;
+    vec3 n;
+    vec3 moved = swell(at, camera, pixel * 3.0, squeeze, n);
+    vec4 r[RIPPLES];
+    load_ripples(r);
+    vec2 slope = vec2(0.0);
+    float hidden = 0.0;
+    for (int k = 0; k < RIPPLES; k++) {
+        if (r[k].z <= 0.0) {
+            continue;
+        }
+        vec2 kv = r[k].xy * WAVE_UNIT;
+        float kl = length(kv);
+        float steep = r[k].z * kl;
+        float fade = smoothstep(pixel * 3.0, pixel * 6.0, TAU / kl);
+        hidden += 0.5 * steep * steep * (1.0 - fade * fade);
+        if (fade <= 0.0) {
+            continue;
+        }
+        float phase = camera_phase(r[k].xy, camera) + dot(kv, at) - r[k].w;
+        slope += (kv / kl) * (steep * fade * sin(phase));
+    }
+    n = normalize(n + vec3(slope.x, 0.0, slope.y));
+
+    vec3 v = i.view_direction;
+    vec3 to_sun = normalize(params.sun.xyz);
+    vec3 sunlight = params.sun_color.rgb * params.sun.w;
+    float glow = params.look.x;
+    float rough = sqrt(params.look.y * params.look.y + hidden);
+    // how high this point is, from the waves at this pixel: towards the highest crests
+    float height_share = moved.y / max(params.shape.y, 1e-3);
+    float crest = smoothstep(-0.25, 0.6, height_share);
+
+    // foam where the crests are steep and high (from the waves at this pixel, so far crests foam too): a coverage that
+    // eats into the pattern, so foam breaks into patches and streaks instead of fading as a whole
+    // (the tile counted in too: the camera's place in its tile alone starts over at a tile's edge, and the patterns
+    // don't repeat every tile, so they jumped where the camera crossed one, at x = 0 and z = 0 among them)
+    vec2 world = at + camera.xz + i.camera_tile.xz * WORLD_TILE;
+    // how close the crest is to folding over, as a share of the sharpest it can get, and how high it is
+    float breaking = squeeze / max(params.foam_shape.w, 0.05) + 0.3 * height_share;
+    float coverage = clamp(smoothstep(params.shape.w - 0.4, params.shape.w + 0.3, breaking) * params.look.z * 1.4, 0.0, 1.0);
+    // the pattern spread over 0 to 1, so a little coverage already shows its brightest streaks
+    float pattern = clamp((foam_pattern(world, i.time, pixel) - 0.5) * 2.4 + 0.5, 0.0, 1.0);
+    float soft = mix(0.15, 0.5, smoothstep(0.02, 0.5, pixel));
+    float foam = smoothstep(1.0 - coverage, 1.0 - coverage + soft, pattern) * smoothstep(0.0, 0.1, coverage) * 0.9;
+    foam *= foam_lace(world, i.time, pixel);
+
+    vec3 shown;                                     // what the surface adds, already weighed by `cover`
+    float cover;                                    // how much of what is behind it it hides
+    if (i.front_facing) {
+        // from above: the sky and the sun reflected (Fresnel), and light through the crests with the sun behind them
+        float facing = clamp(dot(n, v), 0.0, 1.0);
+        float fresnel = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
+        vec3 reflected = reflect(-v, n);
+        float power = clamp(2.0 / max(rough * rough * rough * rough, 1e-4) - 2.0, 8.0, 20000.0);
+        vec3 sun_spot = sunlight * pow(max(dot(reflected, to_sun), 0.0), power) * (power + 2.0) * 0.125;
+        vec3 sky = reflected_sky(reflected) + sun_spot;
+        vec3 flat_view = normalize(vec3(-v.x, 0.0, -v.z) + vec3(0.0, 1e-4, 0.0));
+        vec3 flat_sun = normalize(vec3(to_sun.x, 0.0, to_sun.z) + vec3(0.0, 1e-4, 0.0));
+        float behind = pow(clamp(dot(flat_view, flat_sun), 0.0, 1.0), 4.0);
+        // thin water at the crests lets the sun through: mostly with the sun behind them, a little from every side
+        float through = (0.06 + 0.7 * behind) * crest * crest * crest * (0.3 + 0.7 * clamp(dot(n, to_sun) * 0.5 + 0.5, 0.0, 1.0));
+        vec3 lit_body = params.glow_color.rgb * sunlight * 0.25 * glow * through;
+        shown = sky * fresnel + lit_body * (1.0 - fresnel);
+        cover = fresnel;
+    } else {
+        // from below: inside Snell's window the sky shows through (the renderer draws it behind), outside it the
+        // surface reflects the water under it entirely
+        vec3 down = -n;
+        float facing = clamp(dot(down, v), 0.0, 1.0);
+        float bent = 1.333 * sqrt(max(1.0 - facing * facing, 0.0));
+        float total = smoothstep(0.88, 1.0, bent);
+        float through_cos = sqrt(max(1.0 - bent * bent, 0.0));
+        float fresnel = mix(0.02 + 0.98 * pow(1.0 - through_cos, 5.0), 1.0, total);
+        shown = params.water_color.rgb * 1.6 * fresnel;
+        cover = fresnel;
+        n = down;
+    }
+
+    // foam is white and lit by the sun and the sky
+    vec3 foam_lit = vec3(0.92) * (sunlight * (0.35 + 0.5 * max(dot(n, to_sun), 0.0)) * 0.25 + params.sky_zenith.rgb * 0.6);
+    shown = mix(shown, foam_lit, foam);
+    cover = clamp(mix(cover, 1.0, foam), 0.02, 1.0);
+
+    // the renderer adds nothing of its own (no diffuse, no specular): the colour is the surface's, the opacity its cover
+    o.base_color = vec3(0.0);
+    o.specular = 0.0;
+    o.roughness = rough;
+    o.emissive = shown / cover;
+    o.opacity = cover;
+
+    // the normal in the mesh's tangent frame (the renderer's: normal, tangent, bitangent), for its debug views
+    vec3 g = normalize(i.world_normal);
+    vec3 t = normalize(i.world_tangent.xyz - g * dot(g, i.world_tangent.xyz));
+    vec3 b = cross(g, t) * (i.world_tangent.w < 0.0 ? -1.0 : 1.0);
+    o.normal = vec3(dot(n, t), dot(n, b), dot(n, g));
+}

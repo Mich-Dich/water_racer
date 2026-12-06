@@ -1,0 +1,53 @@
+
+import std;
+import engine::script::script;
+
+
+
+// FORWARD DECLARATIONS ================================================================================================
+
+namespace game {
+
+    // CLASS DECLARATION ===============================================================================================
+
+    // Floats its entity on the water (the water plugin's ocean) as a ball of `radius` around the entity's origin. Before
+    // every physics step it looks at the water once, over the ball's middle:
+    // - lift: the weight of the water the submerged part of the ball pushes away (a sphere's cap, exact on flat water);
+    // - damping: against moving up and down through the water (not with it), so the bobbing settles;
+    // - drag: against sliding sideways through the water;
+    // - righting: a torque that turns the ball's up towards the water's normal (`lean` of it) and slows its rolling,
+    //   so it stays upright and tilts with the waves (a fake, standing in for a low center of mass).
+    // The entity needs a dynamic rigid body and a collider; without water it just falls. Attach it in the Inspector
+    // (Scripts › Add script). With `debug` the forces are drawn as lines (the debug layer "buoy <entity>")
+    @GLT::script::behaviour
+    class buoy : GLT::script::script {
+    public:
+
+        @GLT::script::editable{ .min = 0.05, .max = 5.0 }
+        f32 radius = 0.5;           // m, the ball's
+
+        @GLT::script::editable{ .min = 0.0, .max = 2.0 }
+        f32 damping = 0.5;          // how fast its bobbing and rolling settle: 1 is critical (no overshoot), 0 bobs forever
+
+        @GLT::script::editable{ .min = 0.0, .max = 5.0 }
+        f32 drag = 0.6;             // how hard the water holds it back when it slides sideways (a drag coefficient)
+
+        @GLT::script::editable{ .min = 0.0, .max = 20.0 }
+        f32 upright = 4.0;          // rad/s, how quickly it turns back upright (0: it doesn't)
+
+        @GLT::script::editable{ .min = 0.0, .max = 1.0 }
+        f32 lean = 0.7;             // how much it tilts with the waves: 0 stays straight up, 1 follows the water's normal
+
+        @GLT::script::editable{ .min = 500.0, .max = 1500.0 }
+        f32 water_density = 1025.0; // kg/m³ (sea water)
+
+        @GLT::script::editable
+        bool debug = false;         // draws the forces: lift blue, damping yellow, drag red, the water's normal cyan,
+                                    // the righting torque's axis magenta (1 m per the buoy's weight, or per m·g·r)
+
+        void on_start(mut GLT::script::context& ctx) mut override;
+        void on_update(mut GLT::script::context& ctx, f32 seconds) mut override;
+        void on_stop(mut GLT::script::context& ctx) mut override;
+    }
+
+}

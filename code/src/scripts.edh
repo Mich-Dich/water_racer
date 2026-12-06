@@ -1,0 +1,4 @@
+import std;
+
+// Written by the editor before each build: every module of src/, so plugin.ed sees their script classes
+import buoy;

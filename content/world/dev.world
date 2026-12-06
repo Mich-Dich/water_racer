@@ -1,0 +1,18 @@
+// The world: how it streams, its regions and the links between them. Each region's entities are in its own
+// file next to this one (<name>.region unless a region says `file`). Written by the world plugin
+
+world {
+    name = "dev";
+    layout = cells;
+    stream_depth = 1;
+    stream_radius = 48;
+    unload_delay = 3;
+    margin = 0.5;
+    loads_per_pass = 1;
+    start = start;
+}
+
+region start {
+    origin = (0, 0, 0);
+    box = (8000, 2000, 8000);
+}
